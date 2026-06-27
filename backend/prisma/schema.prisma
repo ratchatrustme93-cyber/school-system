@@ -1,0 +1,240 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  TEACHER
+  STUDENT
+  PARENT
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LEAVE
+  LATE
+}
+
+model User {
+  id          Int      @id @default(autoincrement())
+  email       String   @unique
+  password    String
+  firstName   String
+  lastName    String
+  phone       String?
+  role        Role     @default(STUDENT)
+  isActive    Boolean  @default(true)
+  avatar      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  studentCode String?  @unique
+
+  asStudent       ParentStudent[]    @relation("StudentRelation")
+  asParent        ParentStudent[]    @relation("ParentRelation")
+  teacherSubjects TeacherSubject[]
+  studentRooms    StudentClassroom[]
+  enrollments     Enrollment[]       @relation("StudentEnrollments")
+  recordedAttend  Attendance[]       @relation("AttendanceRecorder")
+  updatedGrades   Grade[]            @relation("GradeUpdater")
+  announcements   Announcement[]     @relation("AnnouncementAuthor")
+  studentLogs        StudentLog[]   @relation("StudentLogs")
+  authoredLogs       StudentLog[]   @relation("LogAuthor")
+  homeroomClassrooms Classroom[]    @relation("HomeroomTeacher")
+}
+
+model ParentStudent {
+  id        Int    @id @default(autoincrement())
+  student   User   @relation("StudentRelation", fields: [studentId], references: [id])
+  studentId Int
+  parent    User   @relation("ParentRelation", fields: [parentId], references: [id])
+  parentId  Int
+  relation  String
+
+  @@unique([studentId, parentId])
+}
+
+// ── Phase 2 ────────────────────────────────────────────────
+
+model AcademicYear {
+  id        Int      @id @default(autoincrement())
+  year      Int      @unique
+  name      String
+  isActive  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  terms             Term[]
+  studentClassrooms StudentClassroom[]
+}
+
+model Term {
+  id             Int          @id @default(autoincrement())
+  termNumber     Int
+  startDate      DateTime
+  endDate        DateTime
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id])
+  academicYearId Int
+
+  teacherSubjects TeacherSubject[]
+
+  @@unique([academicYearId, termNumber])
+}
+
+model Classroom {
+  id                Int   @id @default(autoincrement())
+  name              String @unique
+  level             String
+  room              String?
+  homeroomTeacher   User?  @relation("HomeroomTeacher", fields: [homeroomTeacherId], references: [id])
+  homeroomTeacherId Int?
+
+  students        StudentClassroom[]
+  teacherSubjects TeacherSubject[]
+}
+
+model Subject {
+  id      Int     @id @default(autoincrement())
+  code    String  @unique
+  name    String
+  credits Float   @default(1.0)
+  level   String?
+
+  teacherSubjects TeacherSubject[]
+}
+
+model TeacherSubject {
+  id          Int       @id @default(autoincrement())
+  teacher     User      @relation(fields: [teacherId], references: [id])
+  teacherId   Int
+  subject     Subject   @relation(fields: [subjectId], references: [id])
+  subjectId   Int
+  classroom   Classroom @relation(fields: [classroomId], references: [id])
+  classroomId Int
+  term        Term      @relation(fields: [termId], references: [id])
+  termId      Int
+
+  schedules   Schedule[]
+  enrollments Enrollment[]
+
+  @@unique([teacherId, subjectId, classroomId, termId])
+}
+
+model StudentClassroom {
+  id             Int          @id @default(autoincrement())
+  student        User         @relation(fields: [studentId], references: [id])
+  studentId      Int
+  classroom      Classroom    @relation(fields: [classroomId], references: [id])
+  classroomId    Int
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id])
+  academicYearId Int
+
+  @@unique([studentId, academicYearId])
+}
+
+// ── Phase 3 ────────────────────────────────────────────────
+
+// ตารางสอน: TeacherSubject + วัน/เวลา
+model Schedule {
+  id               Int            @id @default(autoincrement())
+  teacherSubject   TeacherSubject @relation(fields: [teacherSubjectId], references: [id])
+  teacherSubjectId Int
+  dayOfWeek        Int            // 1=จันทร์ ... 5=ศุกร์
+  startTime        String         // "08:00"
+  endTime          String         // "09:00"
+
+  @@unique([teacherSubjectId, dayOfWeek, startTime])
+}
+
+// ลงทะเบียนเรียน: นักเรียน ↔ TeacherSubject
+model Enrollment {
+  id               Int            @id @default(autoincrement())
+  student          User           @relation("StudentEnrollments", fields: [studentId], references: [id])
+  studentId        Int
+  teacherSubject   TeacherSubject @relation(fields: [teacherSubjectId], references: [id])
+  teacherSubjectId Int
+  enrolledAt       DateTime       @default(now())
+
+  attendances Attendance[]
+  grade       Grade?
+
+  @@unique([studentId, teacherSubjectId])
+}
+
+// การเข้าเรียน
+model Attendance {
+  id           Int              @id @default(autoincrement())
+  enrollment   Enrollment       @relation(fields: [enrollmentId], references: [id])
+  enrollmentId Int
+  date         DateTime         @db.Date
+  status       AttendanceStatus @default(PRESENT)
+  note         String?
+  recordedBy   User             @relation("AttendanceRecorder", fields: [recordedById], references: [id])
+  recordedById Int
+
+  @@unique([enrollmentId, date])
+}
+
+// คะแนนและเกรด
+model Grade {
+  id            Int        @id @default(autoincrement())
+  enrollment    Enrollment @relation(fields: [enrollmentId], references: [id])
+  enrollmentId  Int        @unique
+  activityScore Float?     // คะแนนเก็บ (20%)
+  midtermScore  Float?     // กลางภาค (40%)
+  finalScore    Float?     // ปลายภาค (40%)
+  totalScore    Float?     // รวม
+  grade         String?    // A B+ B C+ C D+ D F
+  updatedBy     User       @relation("GradeUpdater", fields: [updatedById], references: [id])
+  updatedById   Int
+  updatedAt     DateTime   @updatedAt
+}
+
+// ── Phase 5 ────────────────────────────────────────────────
+
+enum LogType {
+  BEHAVIOR
+  DISCIPLINE
+  COUNSELING
+  HEALTH
+  ACHIEVEMENT
+  NOTE
+}
+
+enum LogSeverity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model StudentLog {
+  id             Int         @id @default(autoincrement())
+  student        User        @relation("StudentLogs", fields: [studentId], references: [id])
+  studentId      Int
+  author         User        @relation("LogAuthor", fields: [authorId], references: [id])
+  authorId       Int
+  type           LogType
+  severity       LogSeverity @default(LOW)
+  title          String
+  content        String
+  parentNotified Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+}
+
+// ── Phase 4 ────────────────────────────────────────────────
+
+model Announcement {
+  id        Int      @id @default(autoincrement())
+  title     String
+  content   String
+  isPinned  Boolean  @default(false)
+  author    User     @relation("AnnouncementAuthor", fields: [authorId], references: [id])
+  authorId  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
